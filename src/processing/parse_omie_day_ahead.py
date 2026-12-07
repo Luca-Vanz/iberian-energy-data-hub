@@ -6,6 +6,10 @@ import pandas as pd
 
 FILE_PREFIX = "marginalpdbc"
 
+# First delivery day with 15-minute MTU in the
+# OMIE day-ahead market.
+MTU15_START_DATE = pd.Timestamp("2025-10-01")
+
 
 def find_raw_file(
     date: str,
@@ -17,16 +21,13 @@ def find_raw_file(
         / "omie"
     )
 
-
     matching_files = list(
         raw_dir.glob(
             f"{FILE_PREFIX}_{date}.*"
         )
     )
 
-
     valid_files = []
-
 
     for path in matching_files:
 
@@ -38,11 +39,9 @@ def find_raw_file(
         except ValueError:
             continue
 
-
         valid_files.append(
             (revision, path)
         )
-
 
     if not valid_files:
 
@@ -51,12 +50,10 @@ def find_raw_file(
             f"for {date}."
         )
 
-
     valid_files.sort(
         key=lambda item: item[0],
         reverse=True,
     )
-
 
     return valid_files[0][1]
 
@@ -70,25 +67,21 @@ def process_omie_day_ahead(
         date
     )
 
-
     processed_dir = (
         Path("data")
         / "processed"
         / "omie"
     )
 
-
     processed_dir.mkdir(
         parents=True,
         exist_ok=True,
     )
 
-
     output_path = (
         processed_dir
         / f"day_ahead_prices_{date}.csv"
     )
-
 
     if (
         output_path.exists()
@@ -102,11 +95,9 @@ def process_omie_day_ahead(
 
         return output_path
 
-
     print(
         f"Using raw OMIE file: {raw_path}"
     )
-
 
     df = pd.read_csv(
         raw_path,
@@ -126,7 +117,6 @@ def process_omie_day_ahead(
         engine="python",
     )
 
-
     df["date"] = pd.to_datetime(
         df[
             [
@@ -137,10 +127,15 @@ def process_omie_day_ahead(
         ]
     )
 
+    # ==================================================
+    # BASIC VALIDATION
+    # ==================================================
 
-    # --------------------------------------------------
-    # VALIDATION
-    # --------------------------------------------------
+    if df.empty:
+
+        raise ValueError(
+            "OMIE source file contains no observations."
+        )
 
     if df.isnull().any().any():
 
@@ -148,80 +143,111 @@ def process_omie_day_ahead(
             "Null values found in OMIE data."
         )
 
-
     if df["period"].duplicated().any():
 
         raise ValueError(
             "Duplicate OMIE periods found."
         )
 
+    unique_dates = (
+        df["date"]
+        .dt
+        .normalize()
+        .unique()
+    )
 
-    expected_periods = list(
+    if len(unique_dates) != 1:
+
+        raise ValueError(
+            "OMIE file contains more than "
+            "one market date."
+        )
+
+    expected_period_sequence = list(
         range(
             1,
             len(df) + 1,
         )
     )
 
+    actual_period_sequence = (
+        df["period"]
+        .astype(int)
+        .tolist()
+    )
 
     if (
-        df["period"].tolist()
-        != expected_periods
+        actual_period_sequence
+        != expected_period_sequence
     ):
 
         raise ValueError(
             "OMIE periods are not sequential."
         )
 
+    # ==================================================
+    # RESOLUTION
+    # ==================================================
 
-    if len(df) not in {
-        92,
-        96,
-        100,
-    }:
+    market_date = (
+        df["date"]
+        .iloc[0]
+        .normalize()
+    )
 
-        raise ValueError(
-            "Unexpected number of OMIE periods: "
-            f"{len(df)}"
-        )
+    if market_date >= MTU15_START_DATE:
 
+        resolution_minutes = 15
+        frequency = "15min"
 
-    # --------------------------------------------------
-    # TIMESTAMPS
-    # --------------------------------------------------
+    else:
 
-    market_date = df[
-        "date"
-    ].iloc[0]
+        resolution_minutes = 60
+        frequency = "60min"
 
+    # ==================================================
+    # EXPECTED TIMESTAMPS
+    # ==================================================
 
     next_date = (
         market_date
         + pd.Timedelta(days=1)
     )
 
-
     timestamps = pd.date_range(
         start=market_date,
         end=next_date,
-        freq="15min",
+        freq=frequency,
         inclusive="left",
         tz="Europe/Madrid",
     )
 
+    # This automatically handles DST:
+    #
+    # Hourly:
+    #   normal day = 24
+    #   spring DST = 23
+    #   autumn DST = 25
+    #
+    # Quarter-hourly:
+    #   normal day = 96
+    #   spring DST = 92
+    #   autumn DST = 100
 
     if len(timestamps) != len(df):
 
         raise ValueError(
-            "Timestamp count does not match "
-            "OMIE period count."
+            f"Unexpected OMIE period count for "
+            f"{date}. "
+            f"Source has {len(df)} periods, "
+            f"but {len(timestamps)} are expected "
+            f"at {resolution_minutes}-minute "
+            f"resolution."
         )
-
 
     df["timestamp_market"] = (
         timestamps
     )
-
 
     df["timestamp_utc"] = (
         df["timestamp_market"]
@@ -229,10 +255,9 @@ def process_omie_day_ahead(
         .tz_convert("UTC")
     )
 
-
-    # --------------------------------------------------
+    # ==================================================
     # STANDARDIZED OUTPUT
-    # --------------------------------------------------
+    # ==================================================
 
     processed_df = df[
         [
@@ -242,25 +267,30 @@ def process_omie_day_ahead(
             "price_es_eur_mwh",
             "price_pt_eur_mwh",
         ]
-    ]
-
+    ].copy()
 
     processed_df.to_csv(
         output_path,
         index=False,
     )
 
-
     print(
         "Validation passed!"
     )
 
+    print(
+        f"Resolution: "
+        f"{resolution_minutes} minutes"
+    )
+
+    print(
+        f"Periods: {len(processed_df)}"
+    )
 
     print(
         f"Processed data saved to: "
         f"{output_path}"
     )
-
 
     return output_path
 
@@ -274,12 +304,10 @@ def main():
         )
     )
 
-
     parser.add_argument(
         "date",
         help="Market date in YYYYMMDD format.",
     )
-
 
     parser.add_argument(
         "--force",
@@ -290,9 +318,7 @@ def main():
         ),
     )
 
-
     args = parser.parse_args()
-
 
     process_omie_day_ahead(
         date=args.date,
@@ -301,4 +327,5 @@ def main():
 
 
 if __name__ == "__main__":
+
     main()

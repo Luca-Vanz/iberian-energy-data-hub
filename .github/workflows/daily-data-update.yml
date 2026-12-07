@@ -1,0 +1,48 @@
+name: Daily public data update
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Two UTC schedules plus the script's Europe/Madrid 06:xx guard keep the
+    # local run time stable across daylight-saving changes.
+    - cron: "0 4 * * *"
+    - cron: "0 5 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-public-data-update
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 180
+    env:
+      ESIOS_API_KEY: ${{ secrets.ESIOS_API_KEY }}
+      ENTSOE_API_TOKEN: ${{ secrets.ENTSOE_API_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IBERIAN_APP_MODE: local
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Check out source without deleting the persistent raw archive
+        uses: actions/checkout@v4
+        with:
+          clean: false
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install dependencies
+        shell: pwsh
+        run: python -m pip install -r requirements.txt
+
+      - name: Refresh, validate and publish
+        shell: pwsh
+        run: python automation/daily_update.py --scheduled

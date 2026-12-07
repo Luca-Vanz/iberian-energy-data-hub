@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi.testclient import TestClient
 
 from src.api.main import app
@@ -22,7 +24,7 @@ def main() -> None:
         assert min(row["coverage_ratio"] for row in generation) >= 0
         assert max(row["coverage_ratio"] for row in generation) <= 1
         assert min(row["year"] for row in capacity) == 2018
-        assert max(row["year"] for row in capacity) == 2026
+        assert max(row["year"] for row in capacity) == datetime.now().year
         assert min(row["period"] for row in generation) == "2018-01-01"
         annual = check(
             f"/fundamentals/generation?country={country}"

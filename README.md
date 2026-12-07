@@ -239,6 +239,41 @@ Open `http://127.0.0.1:8000/` for the dashboard or
 
 ## Validation and tests
 
+### Daily automated refresh
+
+The repository includes a guarded daily workflow in
+`.github/workflows/daily-data-update.yml`. It runs at approximately 06:00
+Europe/Madrid on a persistent self-hosted Windows runner because the ignored
+raw archive and local research database are too large for a disposable hosted
+runner.
+
+The workflow downloads newly available OMIE, REE/ESIOS, REN and ENTSO-E data,
+rebuilds the derived tables, creates the sanitized public database, runs its
+integrity checks and public smoke tests, and publishes a dated GitHub Release
+only when the validated database has changed. Missing official observations
+remain missing. Older overlapping ESIOS partial-month snapshots are preserved
+outside loader discovery rather than deleted.
+
+Production deployment remains deliberately manual: review the generated
+release and workflow summary, update Render's `PUBLIC_DB_URL` to the new asset,
+then trigger a manual Render deploy and verify `/health`.
+
+Required self-hosted-runner secrets:
+
+```text
+ESIOS_API_KEY
+ENTSOE_API_TOKEN
+```
+
+The runner workspace must be seeded once with `data/raw/` and
+`data/database/iberian_energy.db`. Checkout uses `clean: false` so subsequent
+runs retain those ignored persistent files. A manual validation without
+publishing can be run with:
+
+```powershell
+python automation\daily_update.py --no-publish
+```
+
 Regenerate the public dashboard after changing the base dashboard or public
 guide:
 

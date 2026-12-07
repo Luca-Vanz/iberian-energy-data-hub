@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from calendar import monthrange
 from datetime import datetime
@@ -545,6 +546,58 @@ def get_datetime(
 
 
 # ==================================================
+# SUPERSEDED PARTIAL MONTHS
+# ==================================================
+
+def archive_superseded_partial_files(
+    output_dir: Path,
+    indicator_id: int,
+    start_compact: str,
+    end_compact: str,
+    keep_path: Path,
+) -> list[Path]:
+
+    """Move older snapshots of the same month out of loader discovery.
+
+    ESIOS can revise values while the current month is still incomplete.
+    Keeping overlapping partial JSON files beside the latest snapshot would
+    make the strict loader correctly reject conflicting duplicates. Older
+    snapshots are preserved in a subdirectory instead of being deleted.
+    """
+
+    pattern = re.compile(
+        rf"^{indicator_id}_{start_compact}_(\d{{8}})\.json$"
+    )
+    archive_dir = output_dir / "superseded_partial"
+    moved = []
+
+    for candidate in sorted(output_dir.glob(f"{indicator_id}_{start_compact}_*.json")):
+
+        if candidate == keep_path:
+            continue
+
+        match = pattern.match(candidate.name)
+
+        if not match or match.group(1) >= end_compact:
+            continue
+
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        destination = archive_dir / candidate.name
+        suffix = 1
+
+        while destination.exists():
+            destination = archive_dir / (
+                f"{candidate.stem}.{suffix}{candidate.suffix}"
+            )
+            suffix += 1
+
+        candidate.replace(destination)
+        moved.append(destination)
+
+    return moved
+
+
+# ==================================================
 # DOWNLOAD INDICATOR
 # ==================================================
 
@@ -735,6 +788,20 @@ def download_indicator(
             new_files += 1
 
             time.sleep(request_pause_seconds)
+
+        archived_files = archive_superseded_partial_files(
+            output_dir=output_dir,
+            indicator_id=indicator_id,
+            start_compact=start_compact,
+            end_compact=end_compact,
+            keep_path=output_path,
+        )
+
+        if archived_files:
+            print(
+                f"Archived {len(archived_files)} superseded "
+                f"partial snapshot(s) for {start_compact[:6]}."
+            )
 
         # ----------------------------------------------
         # SUMMARY
